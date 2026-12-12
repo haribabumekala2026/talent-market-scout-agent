@@ -1,4 +1,3 @@
-from analysis import merge_employers, valid_pay
 import base64
 from pathlib import Path
 import json
@@ -8,6 +7,32 @@ from langgraph.types import Command
 from world_agent import build_agent
 from markets import MARKETS, flag
 from city_views import show_views
+
+from collections import Counter
+from math import isfinite
+
+def company_name(value):
+    return " ".join((value or "").split())
+
+
+def merge_employers(rows):
+    """Combine spelling variants before ranking, preserving the first display name."""
+    counts = Counter()
+    labels = {}
+    for row in rows:
+        name = company_name(row.get("company"))
+        if name:
+            key = name.casefold()
+            labels.setdefault(key, name)
+            counts[key] += row["job_count"]
+    return [
+        {"company": labels[key], "job_count": count}
+        for key, count in counts.most_common(10)
+    ]
+
+
+def valid_pay(value):
+    return type(value) in (int, float) and isfinite(value) and value > 0
 
 st.set_page_config(page_title="Talent Market Scout", page_icon="🧭", layout="wide")
 
