@@ -55,12 +55,56 @@ if mode == "Company research":
 reports = {}
 
 
+def search_error(exc):
+    # Never return server messages, URLs, user data or credentials to the page.
+    chain=[]
+    while exc is not None and len(chain)<6:
+        chain.append(str(exc).lower())
+        exc=exc.__cause__ or exc.__context__
+    msg=" ".join(chain)
+    rules=[
+        (("reported as leaked","key was leaked"),"Gemini blocked a leaked key. Replace it in Secrets."),
+        (("api_key_invalid","api key not valid","invalid api key","api key expired","api_key_expired"),"Gemini rejected the key. Check GOOGLE_API_KEY in Secrets."),
+        (("api_key_service_blocked","permission_denied","requests from","api_key_ip","referer","service_disabled"),"Google access denied. Check project permissions and key restrictions."),
+        (("resource_exhausted","quota exceeded","429 too many"),"Google quota or rate limit reached. Check project usage."),
+        (("location is not supported","unsupported region"),"Google reports an unsupported server location."),
+        (("model_not_found","is not found for api version","not supported for generatecontent"),"Check GEMINI_MODEL availability for this project."),
+        (("response_schema","responseschema","response_json_schema","responsejsonschema","json schema","function_declarations","functiondeclarations","tool_config"),"Google rejected the response schema or tool configuration."),
+        (("temperature","top_p","top_k"),"Google rejected a generation setting."),
+        (("invalid_argument","invalid argument","invalid json payload"),"Google rejected a request parameter. Check model and structured output settings."),
+    ]
+    for markers,description in rules:
+        if any(marker in msg for marker in markers):return description
+    return "No specific reason identified."
+
+def prepare_search():
+    import os
+    import tools
+    from dotenv import dotenv_values
+    local=dotenv_values(root/".env")
+    absent=[]
+    for k in ("GOOGLE_API_KEY","ADZUNA_APP_ID","ADZUNA_APP_KEY","GEMINI_MODEL"):
+        raw=os.getenv(k) or local.get(k) or ""
+        v=raw.strip()
+        if not v and k=="GEMINI_MODEL":continue
+        if not v or v.upper().startswith(("YOUR_","NEW_")) or any(ch.isspace() or ch in "'\"" for ch in v):
+            absent.append(k)
+            continue
+        if raw!=v or not os.getenv(k):os.environ[k]=v
+        if k.startswith("ADZUNA_") and isinstance(getattr(tools,"config",None),dict):
+            tools.config[k]=v
+    return absent
+
 def execute(item, payload):
+    missing=prepare_search()
+    if missing:
+        item["output"]={"errors":["Check Streamlit Secrets for missing or invalid values: "+", ".join(missing)]}
+        return
     try:
         with st.spinner("Researching " + item["city"]):
             item["output"] = item["graph"].invoke(payload, item["cfg"])
     except Exception as exc:
-        item["output"] = {"errors": ["Search failed (" + type(exc).__name__ + ")"]}
+        item["output"] = {"errors": ["Search failed (" + type(exc).__name__ + "). " + search_error(exc)]}
 
 
 if mode == "Saved reports":
