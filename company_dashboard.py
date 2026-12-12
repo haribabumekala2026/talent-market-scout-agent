@@ -1,3 +1,4 @@
+from analysis import merge_employers, valid_pay
 import base64
 from pathlib import Path
 import json
@@ -180,6 +181,7 @@ if len(reports)>1:
                    "Outlook":r["hiring_outlook"]} for r,_,_ in reports.values()], hide_index=True)
 key = st.selectbox("Report", list(reports), format_func=lambda k: reports[k][0]["role"]+" · "+reports[k][0]["location"]+" / "+k)
 r, md, jobs = reports[key]
+r = dict(r, top_employers=merge_employers(r["top_employers"]))
 pay = r["salary_analysis"]
 st.subheader(r["role"] + " · " + r["location"])
 a,b,c = st.columns(3)
@@ -200,12 +202,30 @@ with b:
         name=escape(org["company"])
         st.markdown(f'<div style="padding:8px 0;border-bottom:1px solid #8883"><b style="float:right">{org["job_count"]}</b><b style="background:#e8e4ff;color:#4834ad;padding:5px;border-radius:7px">{escape(org["company"][:2].upper())}</b> &nbsp;{name}</div>', unsafe_allow_html=True)
 st.subheader("Salary · " + pay["currency"] + " / " + pay["period"])
-values = {label:[pay[k]] for label,k in [("25th percentile","lower_quartile"),("Median","median_salary"),("75th percentile","upper_quartile")] if pay[k] is not None}
-if values:
-    st.bar_chart({"Measure":list(values),"Pay":[v[0] for v in values.values()]}, x="Measure", y="Pay", color="#7756DF")
-    st.caption(f"Based on {pay['sample_size']} salary ranges.")
-else:
+n = pay.get("sample_size") or 0
+middle = pay.get("median_salary")
+if n < 1 or not valid_pay(middle):
     st.info("No usable salary ranges in this sample.")
+elif n == 1:
+    st.metric("Reported range midpoint", f"{pay['currency']} {middle:,.2f}")
+    st.caption("Only one usable salary range. This midpoint cannot establish market pay.")
+else:
+    measures = [("25th percentile", "lower_quartile"), ("Median", "median_salary"),
+                ("75th percentile", "upper_quartile")]
+    rows = [{"Measure": label, "Pay": pay[k]} for label, k in measures if valid_pay(pay.get(k))]
+    st.vega_lite_chart(spec={
+        "data": {"values": rows},
+        "mark": {"type": "bar", "color": "#7756DF"},
+        "encoding": {
+            "x": {"field": "Measure", "type": "nominal", "sort": None, "title": None,
+                  "axis": {"labelAngle": 0}},
+            "y": {"field": "Pay", "type": "quantitative", "title": pay["currency"],
+                  "scale": {"zero": True, "domainMin": 0}},
+            "tooltip": [{"field": "Measure", "type": "nominal"},
+                        {"field": "Pay", "type": "quantitative", "format": ",.2f"}]
+        }
+    }, use_container_width=True)
+    st.caption(f"Based on {n} salary ranges.")
 md = md.replace("â€”","—").replace("Â·","·")
 with st.expander("Full report and run notes"):
     if md:
